@@ -1,0 +1,36 @@
+# Turns an uploaded installer into a release. desktop/scripts/publish.mjs in the project pushes it here in parts
+# (Git refuses files over 100 MB); this job joins them, checks the checksum and removes the upload again.
+name: Publish installer
+on:
+  push:
+    branches: ["incoming/v*"]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Join and check
+        id: file
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#incoming/v}"
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] || { echo "Not a version: $version"; exit 1; }
+          file="VEXORATIK-Setup-$version.exe"
+          cat upload/part-* > "$file"
+          echo "$(cat upload/sha256)  $file" | sha256sum --check
+          [ "$(head -c 2 "$file")" = "MZ" ] || { echo "Not a Windows program"; exit 1; }
+          sha256sum "$file" > "$file.sha256"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.file.outputs.version }}
+          FILE: ${{ steps.file.outputs.file }}
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" "$FILE" "$FILE.sha256" --repo "$GITHUB_REPOSITORY" --target main --title "VEXORATIK $VERSION for Windows" --notes-file upload/notes.md
+          git push origin --delete "$GITHUB_REF_NAME"
